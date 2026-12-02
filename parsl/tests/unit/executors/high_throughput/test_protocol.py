@@ -1,6 +1,7 @@
 import pickle
+import re
 import struct
-from typing import Any, Tuple, Union
+from typing import Any, Tuple, get_args
 
 import msgspec
 import pytest
@@ -23,11 +24,6 @@ def _subclasses(cls):
 MESSAGES = {
     c for c in _subclasses(proto.Message)
     if c.__module__ == messages.__name__
-}
-CHANNEL_MESSAGES = {
-    proto.INTERCHANGE_TO_EXECUTOR: {proto.Result, proto.InterchangeFailure},
-    proto.MANAGER_TO_INTERCHANGE: {proto.ConnectionProbe, proto.Registration, proto.Heartbeat, proto.Result, proto.Monitoring, proto.Drain},
-    proto.INTERCHANGE_TO_MANAGER: {proto.ConnectionProbeReply, proto.HeartbeatReply, proto.Tasks, proto.Shutdown},
 }
 
 CTXT: Any = {
@@ -99,8 +95,8 @@ def test_wire_round_trip(msg, channel, _raw):
 @pytest.mark.local
 def test_examples_cover_all_messages_and_channels():
     assert {type(msg) for msg, _, _ in LEGACY_EXAMPLES} == MESSAGES
-    for channel, expected in CHANNEL_MESSAGES.items():
-        assert {type(msg) for msg, c, _ in LEGACY_EXAMPLES if c is channel} == expected
+    for channel in legacy._CHANNEL_DECODERS:
+        assert {type(msg) for msg, c, _ in LEGACY_EXAMPLES if c is channel} == set(get_args(channel.type))
 
 
 @pytest.mark.local
@@ -140,12 +136,16 @@ def test_legacy_ignores_unknown_keys():
 
 
 @pytest.mark.local
-def test_legacy_checks_channel():
-    data = legacy.encode(proto.Heartbeat())
-    assert legacy.decode(data, proto.MANAGER_TO_INTERCHANGE) == proto.Heartbeat()
-    for channel in (proto.INTERCHANGE_TO_MANAGER, proto.INTERCHANGE_TO_EXECUTOR):
-        with pytest.raises(ProtocolError, match=f"on {channel.name}: unexpected message"):
-            legacy.decode(data, channel)
+@pytest.mark.parametrize("data, channel, err", (
+    # valid messages on the wrong channel
+    (legacy.encode(proto.Heartbeat()), proto.INTERCHANGE_TO_MANAGER, "unexpected message {'type': 'heartbeat'}"),
+    (legacy.encode(proto.Heartbeat()), proto.INTERCHANGE_TO_EXECUTOR, "unexpected message {'type': 'heartbeat'}"),
+    # unknown message type
+    (pickle.dumps({'type': 'nope'}), proto.MANAGER_TO_INTERCHANGE, "unexpected message type 'nope': {}"),
+))
+def test_legacy_handles_unexpected_message_types(data, channel, err):
+    with pytest.raises(ProtocolError, match=f"on {re.escape(channel.name)}: {re.escape(err)}$"):
+        legacy.decode(data, channel)
 
 
 @pytest.mark.local
@@ -173,7 +173,7 @@ def test_legacy_checks_channel():
 def test_legacy_malformed(data, channel):
     with pytest.raises(ProtocolError, match="Malformed legacy message") as pyt_e:
         legacy.decode(data, channel)
-    assert pyt_e.value.__cause__ is not None
+    assert pyt_e.value.__cause__ is not None, "original exception shouldn't be swallowed"
 
 
 @pytest.mark.local
@@ -213,14 +213,3 @@ def test_legacy_is_never_prefixed():
         assert pickle.dumps({'type': 'heartbeat'}, protocol=pickle_protocol)[:1] == b"\x80"
     for msg, _, _ in LEGACY_EXAMPLES:
         assert not legacy.encode(msg).startswith(proto.MAGIC)
-
-
-@pytest.mark.local
-def test_channels_cover_all_messages():
-    assert set().union(*CHANNEL_MESSAGES.values()) == MESSAGES
-
-
-@pytest.mark.local
-def test_channel_types():
-    for channel, expected in CHANNEL_MESSAGES.items():
-        assert channel.type == Union[tuple(expected)]

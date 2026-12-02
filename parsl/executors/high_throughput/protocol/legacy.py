@@ -3,7 +3,7 @@ from typing import Any, Dict, TypeVar, cast
 
 import msgspec
 
-from parsl.executors.high_throughput.protocol import messages as m
+from parsl.executors.high_throughput.protocol import messages as M
 from parsl.executors.high_throughput.protocol.errors import ProtocolError
 
 HEARTBEAT_CODE = (2 ** 32) - 1
@@ -12,22 +12,22 @@ SHUTDOWN_CODE = (2 ** 32) - 2
 T = TypeVar("T")
 
 
-def encode(message: m.Message) -> bytes:
+def encode(message: M.Message) -> bytes:
     legacy_form: Any
 
     match message:
-        case m.ConnectionProbeReply():
+        case M.ConnectionProbeReply():
             return b""  # not pickled; was sent as this byte literal pre-protocol
-        case m.Tasks(tasks=tasks):
+        case M.Tasks(tasks=tasks):
             legacy_form = tasks
-        case m.Result(task_id=task_id, result=result, exception=exception):
+        case M.Result(task_id=task_id, result=result, exception=exception):
             d: Dict[str, Any] = {"type": "result", "task_id": task_id}
             if result is not None:
                 d["result"] = result
             if exception is not None:
                 d["exception"] = exception
             legacy_form = d
-        case m.Registration():
+        case M.Registration():
             legacy_form = {
                 "type": "registration",
                 "parsl_v": message.parsl_v,
@@ -46,19 +46,19 @@ def encode(message: m.Message) -> bytes:
                 "cpu_count": message.cpu_count,
                 "total_memory": message.total_memory,
             }
-        case m.InterchangeFailure(exception=exception):
+        case M.InterchangeFailure(exception=exception):
             legacy_form = {"type": "result", "task_id": -1, "exception": exception}
-        case m.ConnectionProbe():
+        case M.ConnectionProbe():
             legacy_form = {"type": "connection_probe"}
-        case m.Heartbeat():
+        case M.Heartbeat():
             legacy_form = {"type": "heartbeat"}
-        case m.Drain():
+        case M.Drain():
             legacy_form = {"type": "drain"}
-        case m.Monitoring(payload=payload):
+        case M.Monitoring(payload=payload):
             legacy_form = {"type": "monitoring", "payload": payload}
-        case m.HeartbeatReply():
+        case M.HeartbeatReply():
             legacy_form = HEARTBEAT_CODE
-        case m.Shutdown():
+        case M.Shutdown():
             legacy_form = SHUTDOWN_CODE
         case _:
             raise TypeError(f"{type(message).__name__} has no legacy protocol form")
@@ -66,68 +66,60 @@ def encode(message: m.Message) -> bytes:
     return pickle.dumps(legacy_form)
 
 
-def decode(data: bytes, channel: m.Channel[T]) -> T:
-    message: m.Message
+def decode(data: bytes, channel: M.Channel[T]) -> T:
+    if not (decoder := _CHANNEL_DECODERS.get(channel)):
+        raise ProtocolError(f"Channel {channel.name!r} does not exist in legacy protocol")
     try:
-        match channel:
-            case m.INTERCHANGE_TO_EXECUTOR:
-                message = _interchange_to_executor(data)
-            case m.MANAGER_TO_INTERCHANGE:
-                message = _manager_to_interchange(data)
-            case m.INTERCHANGE_TO_MANAGER:
-                message = _interchange_to_manager(data)
-            case _:
-                raise ProtocolError(f"Channel {channel.name!r} does not exist in legacy protocol")
-    except ProtocolError:
-        raise
+        return cast(T, decoder(data))
     except Exception as e:
         raise ProtocolError(f"Malformed legacy message on {channel.name}: {e}") from e
-    return cast(T, message)
 
 
-def _interchange_to_executor(data: bytes) -> m.Message:
-    match obj := pickle.loads(data):
-        case {"type": "result", "task_id": -1, **rest}:
-            return msgspec.convert(rest, m.InterchangeFailure)
-        case {"type": "result", **rest}:
-            return msgspec.convert(rest, m.Result)
-        case _:
-            raise ValueError(f"unexpected message {obj!r:.100}")
+def _interchange_to_executor(data: bytes) -> M.Message:
+    obj = pickle.loads(data)
+    if obj.get("type") != "result":
+        raise ValueError(f"unexpected message {obj!r:.100}")
+    del obj["type"]
+    if obj.get("task_id") != -1:
+        return msgspec.convert(obj, M.Result)
+    del obj["task_id"]
+    return msgspec.convert(obj, M.InterchangeFailure)
 
 
-def _manager_to_interchange(data: bytes) -> m.Message:
-    match obj := pickle.loads(data):
-        case {"type": "connection_probe", **rest}:
-            return msgspec.convert(rest, m.ConnectionProbe)
-        case {"type": "registration", **rest}:
-            return _registration(rest)
-        case {"type": "heartbeat", **rest}:
-            return msgspec.convert(rest, m.Heartbeat)
-        case {"type": "result", **rest}:
-            return msgspec.convert(rest, m.Result)
-        case {"type": "monitoring", "payload": payload}:
-            return m.Monitoring(payload=payload)
-        case {"type": "drain", **rest}:
-            return msgspec.convert(rest, m.Drain)
-        case _:
-            raise ValueError(f"unexpected message {obj!r:.100}")
+def _manager_to_interchange(data: bytes) -> M.Message:
+    obj = pickle.loads(data)
+    match obj.pop("type", None):
+        case "connection_probe":
+            return msgspec.convert(obj, M.ConnectionProbe)
+        case "registration":
+            return _registration(obj)
+        case "heartbeat":
+            return msgspec.convert(obj, M.Heartbeat)
+        case "result":
+            return msgspec.convert(obj, M.Result)
+        case "monitoring":
+            return M.Monitoring(payload=obj["payload"])
+        case "drain":
+            return msgspec.convert(obj, M.Drain)
+        case other:
+            raise ValueError(f"unexpected message type {other!r}: {obj!r:.100}")
 
 
-def _interchange_to_manager(data: bytes) -> m.Message:
+def _interchange_to_manager(data: bytes) -> M.Message:
     if data == b"":
-        return m.ConnectionProbeReply()
+        return M.ConnectionProbeReply()
     match obj := pickle.loads(data):
         case int() if obj == HEARTBEAT_CODE:
-            return m.HeartbeatReply()
+            return M.HeartbeatReply()
         case int() if obj == SHUTDOWN_CODE:
-            return m.Shutdown()
+            return M.Shutdown()
         case list():
-            return m.Tasks(tasks=[_task(t) for t in obj])
+            return M.Tasks(tasks=[_task(i, t) for i, t in enumerate(obj)])
         case _:
             raise ValueError(f"unexpected message {obj!r:.100}")
 
 
-def _registration(fields: Dict[Any, Any]) -> m.Registration:
+def _registration(fields: Dict[Any, Any]) -> M.Registration:
     defaults = {
         "packages": {},
         "worker_count": 1,
@@ -143,18 +135,29 @@ def _registration(fields: Dict[Any, Any]) -> m.Registration:
         "total_memory": 0,
         "drain_time": float("inf"),
     }
-    return msgspec.convert({**defaults, **fields}, m.Registration)
+    return msgspec.convert({**defaults, **fields}, M.Registration)
 
 
-def _task(obj: object) -> m.Task:
+def _task(index: int, obj: object) -> M.Task:
     # special handling because Task and friends subclass TypedDict instead of Message
+    label = f"task {index}:"
     if not isinstance(obj, dict):
-        raise ValueError(f"expected a dict, got {type(obj).__name__}")
-    task_id, context, buffer = obj["task_id"], obj["context"], obj["buffer"]
+        raise TypeError(f"{label} expected a dict, got {type(obj).__name__}")
+    try:
+        task_id, context, buffer = obj["task_id"], obj["context"], obj["buffer"]
+    except KeyError as e:
+        raise TypeError(f"{label} missing required key {e}") from e
     if type(task_id) is not int:
-        raise ValueError(f"expected an int task_id, got {type(task_id).__name__}")
+        raise TypeError(f"{label} expected an int task_id, got {type(task_id).__name__}")
     if not isinstance(context, dict):
-        raise ValueError(f"expected a dict context, got {type(context).__name__}")
+        raise TypeError(f"{label} expected a dict context, got {type(context).__name__}")
     if not isinstance(buffer, bytes):
-        raise ValueError(f"expected a bytes buffer, got {type(buffer).__name__}")
-    return m.Task(task_id=task_id, context=cast(m.TaskContext, context), buffer=buffer)
+        raise TypeError(f"{label} expected a bytes buffer, got {type(buffer).__name__}")
+    return M.Task(task_id=task_id, context=cast(M.TaskContext, context), buffer=buffer)
+
+
+_CHANNEL_DECODERS = {
+    M.INTERCHANGE_TO_EXECUTOR: _interchange_to_executor,
+    M.MANAGER_TO_INTERCHANGE: _manager_to_interchange,
+    M.INTERCHANGE_TO_MANAGER: _interchange_to_manager,
+}
