@@ -55,6 +55,15 @@ def test_init():
 
 
 @pytest.mark.local
+def test_encrypted_default_matches_htex():
+    """MPIExecutor should use the same encrypted default as HTEx"""
+    htex_default = signature(HighThroughputExecutor.__init__).parameters['encrypted'].default
+    mpix_default = signature(MPIExecutor.__init__).parameters['encrypted'].default
+    assert mpix_default is True
+    assert mpix_default == htex_default
+
+
+@pytest.mark.local
 def test_get_env():
     future = get_env_vars(parsl_resource_specification={
         "num_nodes": 3,
