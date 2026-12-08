@@ -346,10 +346,11 @@ class HighThroughputExecutor(BlockProviderExecutor, RepresentationMixin, UsageIn
         self.cert_dir = None
 
         # This flag will enable/disable internal Python mismatch checks
-        # between the interchange and worker managers. This serves as a
-        # temporary workaround for Globus Compute to support different
-        # Python versions at the endpoint and worker layers. We can drop
-        # the flag once we implement modular internal message protocols.
+        # between the interchange and worker managers, for workflows that
+        # support version differences across that boundary (ie, Globus
+        # Compute). Those workflows must still take care that the code
+        # they ship is compatible with worker environments. We can drop
+        # the flag if we ever move away from pickling task submissions.
         self._check_python_mismatch: bool = True
 
         if not launch_cmd:
