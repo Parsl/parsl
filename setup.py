@@ -45,7 +45,7 @@ extras_require = {
     'gssapi' : ['python-gssapi'],
     'azure' : ['azure<=4', 'msrestazure'],
     'workqueue': ['work_queue'],
-    'flux': ['pyyaml', 'cffi', 'jsonschema'],
+    'flux': ['flux-python'],
     'ensemble': ['ensemble-launcher[hpc]'],
     'proxystore': ['proxystore'],
     'radical-pilot': ['radical.pilot==1.90', 'radical.utils==1.90'],
