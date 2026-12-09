@@ -231,6 +231,8 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
 
     def start(self):
         """Called when DFK starts the executor when the config is loaded."""
+        import flux.job  # noqa: F401  # smoketest
+
         super().start()
         os.makedirs(self.working_dir, exist_ok=True)
         self._submission_thread.start()
@@ -342,6 +344,8 @@ def _submit_flux_jobs(
 
     Pull ``_FluxJobInfo`` job packages from a queue and submit them to Flux.
     """
+    import flux.job
+
     provider.script_dir = working_dir
     job_id = provider.submit(
         launch_cmd.format(
@@ -358,17 +362,6 @@ def _submit_flux_jobs(
         raise ScalingFailed(
             executor, "Attempt to provision nodes via provider has failed",
         )
-    # wait for the flux package path to be sent
-    _check_provider_job(socket, provider, job_id)
-    # receive path to the ``flux`` package from the ZMQ socket
-    flux_pkg_path = socket.recv().decode()
-    # load the package. Unfortunately the only good way to do this is to
-    # modify sys.path
-    if flux_pkg_path not in sys.path:
-        sys.path.append(flux_pkg_path)
-    import flux.job
-
-    socket.send(b"ack")  # dummy message
     # receive the URI of the Flux instance launched by provider
     _check_provider_job(socket, provider, job_id)
     flux_instance_uri = socket.recv()
