@@ -7,6 +7,7 @@ import itertools
 import os
 import queue
 import shutil
+import string
 import sys
 import threading
 import uuid
@@ -17,6 +18,7 @@ from typing import Any, Dict, Optional
 
 import zmq
 
+from parsl import curvezmq
 from parsl.app.errors import AppException
 from parsl.executors.base import ParslExecutor
 from parsl.executors.errors import ScalingFailed
@@ -172,9 +174,20 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
         command is available as the ``DEFAULT_LAUNCH_COMMAND`` attribute. The
         default command starts a new Flux instance, which may not be desirable
         if a Flux instance will already be provisioned (this is not likely).
+        The command is formatted with the ``flux``, ``python``, ``manager``,
+        ``protocol``, ``hostname``, ``port`` and ``cert_dir`` fields. When
+        ``encrypted`` is True, it must pass ``--cert-dir {cert_dir}`` to the
+        manager.
+    encrypted: bool
+        Authenticate and encrypt the ZMQ connection between the executor and the
+        Flux instance manager with CurveZMQ. Certificates are written to a private
+        ``certificates`` directory under ``working_dir``, which must be readable
+        from wherever the Flux instance runs. Default True.
     """
 
-    DEFAULT_LAUNCH_CMD = "{flux} start {python} {manager} {protocol} {hostname} {port}"
+    DEFAULT_LAUNCH_CMD = (
+        "{flux} start {python} {manager} {protocol} {hostname} {port} --cert-dir {cert_dir}"
+    )
 
     def __init__(
         self,
@@ -184,6 +197,7 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
         flux_executor_kwargs: Mapping = {},
         flux_path: Optional[str] = None,
         launch_cmd: Optional[str] = None,
+        encrypted: bool = True,
     ):
         super().__init__()
         if provider is None:
@@ -202,6 +216,15 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
         self._task_id_counter = itertools.count()
         # Assumes a launch command cannot be None or empty
         self.launch_cmd = launch_cmd or self.DEFAULT_LAUNCH_CMD
+        self.encrypted = encrypted
+        if encrypted and "cert_dir" not in _format_fields(self.launch_cmd):
+            raise ValueError(
+                "FluxExecutor launch_cmd must include '--cert-dir {cert_dir}' "
+                "when encrypted is True"
+            )
+        self.cert_dir: Optional[str] = (
+            os.path.join(self.working_dir, "certificates") if encrypted else None
+        )
         self._submission_queue: queue.Queue = queue.Queue()
         self._stop_event = threading.Event()
         # lock to protect self._task_id_counter and also submission/shutdown race
@@ -219,14 +242,12 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
                 self.flux_path,
                 self.launch_cmd,
             ),
+            kwargs={"cert_dir": self.cert_dir},
             daemon=True,
         )
         # add a ``weakref.finalize()`` function for joining the executor thread
         weakref.finalize(
-            self,
-            lambda x, y: x.set() or y.join(),  # type: ignore[func-returns-value]
-            self._stop_event,
-            self._submission_thread,
+            self, _stop_submission_thread, self._stop_event, self._submission_thread
         )
 
     def start(self):
@@ -235,6 +256,14 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
 
         super().start()
         os.makedirs(self.working_dir, exist_ok=True)
+        if self.encrypted:
+            # self.cert_dir is fixed in __init__, where the submission thread's
+            # arguments are bound; create_certificates must produce that path
+            cert_dir = curvezmq.create_certificates(self.working_dir)
+            if cert_dir != self.cert_dir:
+                raise RuntimeError(
+                    f"Certificates created in {cert_dir}, expected {self.cert_dir}"
+                )
         self._submission_thread.start()
 
     def shutdown(self, wait=True):
@@ -300,20 +329,48 @@ class FluxExecutor(ParslExecutor, RepresentationMixin):
             return future
 
 
+def _stop_submission_thread(stop_event: threading.Event, thread: threading.Thread):
+    """Stop and join the submission thread, if it was ever started."""
+    stop_event.set()
+    if thread.ident is not None:
+        thread.join()
+
+
+def _format_fields(format_string: str) -> set:
+    """Return the names of the replacement fields in a format string."""
+    return {
+        field for _, field, _, _ in string.Formatter().parse(format_string) if field
+    }
+
+
 def _submit_wrapper(
-    submission_queue: queue.Queue, stop_event: threading.Event, *args, **kwargs
+    submission_queue: queue.Queue,
+    stop_event: threading.Event,
+    *args,
+    cert_dir: Optional[str] = None,
+    **kwargs,
 ):
     """Wrap the ``_submit_flux_jobs`` function in a try/except.
 
     If an exception is thrown, error out all submitted tasks.
     """
-    with zmq.Context() as ctx:
+    ctx = curvezmq.ServerContext(cert_dir)
+    try:
         with ctx.socket(zmq.REP) as socket:
             try:
-                _submit_flux_jobs(submission_queue, stop_event, socket, *args, **kwargs)
+                _submit_flux_jobs(
+                    submission_queue,
+                    stop_event,
+                    socket,
+                    *args,
+                    cert_dir=cert_dir,
+                    **kwargs,
+                )
             except Exception as exc:
                 _error_out_jobs(submission_queue, stop_event, exc)
                 raise
+    finally:
+        ctx.term()
 
 
 def _error_out_jobs(
@@ -339,6 +396,8 @@ def _submit_flux_jobs(
     executor: FluxExecutor,
     flux_path: str,
     launch_cmd: str,
+    *,
+    cert_dir: Optional[str],
 ):
     """Function to be run in a separate thread by executor.
 
@@ -355,6 +414,7 @@ def _submit_flux_jobs(
             python=sys.executable,
             flux=flux_path,
             manager=_MANAGER_PATH,
+            cert_dir=cert_dir,
         ),
         1,
     )

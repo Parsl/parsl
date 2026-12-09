@@ -6,14 +6,14 @@ from socket import gethostbyname, gethostname
 
 import zmq
 
+from parsl import curvezmq
+
 
 def main():
     """Run a Flux instance to completion.
 
     Send the URI of the encapsulating Flux instance.
     """
-    import flux
-
     logging.basicConfig(
         level=logging.DEBUG, format="%(asctime)s [%(levelname)s] %(message)s"
     )
@@ -21,8 +21,24 @@ def main():
     parser.add_argument("protocol", help="Protocol of the parent executor's socket")
     parser.add_argument("hostname", help="hostname of the parent executor's socket")
     parser.add_argument("port", help="Port of the parent executor's socket")
+    parser.add_argument(
+        "--cert-dir",
+        default=None,
+        help="CurveZMQ certificate directory, or 'None' to disable encryption",
+    )
     args = parser.parse_args()
-    with zmq.Context() as context, context.socket(zmq.REQ) as socket:
+    cert_dir = None if args.cert_dir in (None, "None") else args.cert_dir
+    context = curvezmq.ClientContext(cert_dir)
+    try:
+        _run(args, context)
+    finally:
+        context.term()
+
+
+def _run(args, context):
+    import flux
+
+    with context.socket(zmq.REQ) as socket:
         socket.connect(
             args.protocol + "://" + gethostbyname(args.hostname) + ":" + args.port
         )
