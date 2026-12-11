@@ -86,7 +86,6 @@ setup(
         'License :: OSI Approved :: Apache Software License',
         # Python versions supported
         'Programming Language :: Python :: 3.11',
-        'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
     ],
     keywords=['Workflows', 'Scientific computing'],
