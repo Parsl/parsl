@@ -104,8 +104,8 @@ class Interchange:
 
         _check_python_mismatch : bool
             If True, the interchange and worker managers must run the same version of
-            Python and Parsl. Running different versions can cause inter-process
-            communication errors, so proceed with caution.
+            Python. Running different versions can cause inter-process communication
+            errors, so proceed with caution.
             Default: True
         """
         self.cert_dir = cert_dir
@@ -387,22 +387,27 @@ class Interchange:
                 mgr_parsl_v = msg.parsl_v
 
                 python_mismatch: bool = ix_minor_py != mgr_minor_py
-                parsl_mismatch: bool = ix_parsl_v != mgr_parsl_v
-                if self._check_python_mismatch and (parsl_mismatch or python_mismatch):
-                    kill_event.set()
+                # assuming -dev parsls are local or CI installs (which they usually are), they should have the latest protocols
+                parsl_mismatch: bool = not mgr_parsl_v.endswith("-dev") and mgr_parsl_v < proto.OLDEST_SUPPORTED_PARSL
+                if parsl_mismatch or python_mismatch:
                     vm_exc = VersionMismatch(
                         f"py.v={ix_minor_py} parsl.v={ix_parsl_v}",
                         f"py.v={mgr_minor_py} parsl.v={mgr_parsl_v}",
+                        proto.OLDEST_SUPPORTED_PARSL
                     )
-                    result_package = proto.InterchangeFailure(exception=serialize_object(vm_exc))
-                    self.results_outgoing.send(result_package.encode())
-                    logger.error(
-                        'Manager has incompatible version info with the interchange;'
-                        ' sending failure reports and shutting down:'
-                        f'\n  Interchange: {vm_exc.interchange_version}'
-                        f'\n  Manager:     {vm_exc.manager_version}'
-                    )
-                    return
+                    if parsl_mismatch or (python_mismatch and self._check_python_mismatch):
+                        kill_event.set()
+                        result_package = proto.InterchangeFailure(exception=serialize_object(vm_exc))
+                        self.results_outgoing.send(result_package.encode())
+                        logger.error(
+                            'Manager has incompatible version info with the interchange;'
+                            ' sending failure reports and shutting down:'
+                            f'\n  Interchange: {vm_exc.interchange_version}'
+                            f'\n  Manager:     {vm_exc.manager_version}'
+                        )
+                        return
+                    else:
+                        logger.warning(f"{vm_exc}; tasks may fail to deserialize.")
 
                 new_rec = ManagerRecord(
                     block_id=msg.block_id,
