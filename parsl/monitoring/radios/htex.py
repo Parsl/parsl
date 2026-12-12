@@ -1,5 +1,6 @@
+from __future__ import annotations
+
 import logging
-import pickle
 from multiprocessing.queues import Queue
 
 from parsl.monitoring.radios.base import (
@@ -7,6 +8,7 @@ from parsl.monitoring.radios.base import (
     MonitoringRadioSender,
     RadioConfig,
 )
+from parsl.monitoring.types import TaggedMonitoringMessage
 from parsl.utils import RepresentationMixin
 
 logger = logging.getLogger(__name__)
@@ -16,7 +18,7 @@ class HTEXRadio(RadioConfig, RepresentationMixin):
     def create_sender(self) -> MonitoringRadioSender:
         return HTEXRadioSender()
 
-    def create_receiver(self, *, run_dir: str, resource_msgs: Queue) -> MonitoringRadioReceiver:
+    def create_receiver(self, *, run_dir: str, resource_msgs: Queue[TaggedMonitoringMessage]) -> MonitoringRadioReceiver:
         return HTEXRadioReceiver()
 
 
@@ -26,35 +28,30 @@ class HTEXRadioSender(MonitoringRadioSender):
         # there is nothing to initialize
         pass
 
-    def send(self, message: object) -> None:
+    def send(self, message: TaggedMonitoringMessage) -> None:
         """ Sends a message via HTEX result channel.
 
         Parameter
         ---------
 
-        message: object
-            Arbitrary pickle-able object that is to be sent
+        message: TaggedMonitoringMessage
+            The monitoring message to be sent
 
         Returns:
             None
         """
 
         import parsl.executors.high_throughput.monitoring_info
+        from parsl.executors.high_throughput import protocol as proto
 
         result_queue = parsl.executors.high_throughput.monitoring_info.result_queue
 
         # this message needs to go in the result queue tagged so that it is treated
         # as a monitoring message by the interchange.
-
-        # for the interchange, the outer wrapper, this needs to be a dict:
-
-        interchange_msg = {
-            'type': 'monitoring',
-            'payload': message
-        }
+        interchange_msg = proto.Monitoring(payload=message)
 
         if result_queue:
-            result_queue.put(pickle.dumps(interchange_msg))
+            result_queue.put(interchange_msg.encode())
         else:
             logger.error("result_queue is uninitialized - cannot put monitoring message")
 
