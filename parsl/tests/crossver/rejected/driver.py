@@ -12,6 +12,6 @@ def add(a, b):
 
 
 with util.load(pathlib.Path(sys.argv[1]), heartbeat_threshold=10):
-    exc = add(1, 2).exception(timeout=60)
+    exc = add(1, 2).exception(timeout=3)
     assert "does not work with this interchange" in str(exc), repr(exc)
     assert "parsl.v=2026.09.28" in str(exc), repr(exc)

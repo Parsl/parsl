@@ -3,6 +3,7 @@ import contextlib
 import importlib
 import os
 import pathlib
+import random
 import shlex
 import shutil
 import signal
@@ -27,11 +28,15 @@ REPO_ROOT = CROSSVER_DIR.parents[2]
 
 
 def latest_release() -> str:
+    argv = ["git", "describe", "--tags", "--abbrev=0", "--match", "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]"]
     try:
-        return subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]"],
-                              cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(argv, cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
     except subprocess.CalledProcessError as e:
-        sys.exit(f"crossver finds the latest release from this checkout's tags (in CI, check out with fetch-depth: 0): {e.stderr.strip()}")
+        sys.exit(
+            "Unable to find latest Parsl release from ${REPO_ROOT}/.git"
+            f"\n\tTried: {shlex.join(argv)}"
+            f"\n\tError: {e.stderr.strip()}"
+        )
 
 
 PARSL_VERSIONS = (
@@ -40,7 +45,7 @@ PARSL_VERSIONS = (
     latest_release(),
     HERE,
 )
-PYTHON_VERSIONS = ("3.10", "3.14")
+PYTHON_VERSIONS = ("3.11", "3.14")
 
 
 @dataclass(frozen=True)
@@ -100,8 +105,16 @@ class ManagedProcess(contextlib.AbstractContextManager):
         self._proc: Optional[subprocess.Popen] = None
 
     def __str__(self) -> str:
-        pid = f" [pid {self._proc.pid}]" if self._proc else ""
-        return f"ManagedProcess({shlex.join(self.argv)}){pid}"
+        info = {
+            "cmd": shlex.join(self.argv),
+            "venv": str(self.venv),
+            "cwd": str(self.cwd),
+            "logfile": str(self.logfile),
+        }
+        if self._proc:
+            info["pid"] = str(self._proc.pid)
+        innards = "; ".join(f"{k}: {v}" for k, v in info.items())
+        return f"ManagedProcess({innards})"
 
     def __enter__(self: "Self") -> "Self":
         environ = dict(os.environ)
@@ -118,13 +131,14 @@ class ManagedProcess(contextlib.AbstractContextManager):
 
     def __exit__(self,
                  _exc_type: Optional[type[BaseException]],
-                 _exc_value: Optional[BaseException],
+                 exc_value: Optional[BaseException],
                  _traceback: Optional[TracebackType]) -> None:
-        # macOS reports EPERM instead of ESRCH when the group's only remaining members are zombies
+        if exc_value is not None and sys.version_info >= (3, 11):
+            exc_value.add_note(str(self))
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.proc.pid, signal.SIGTERM)
         try:
-            self.proc.wait(timeout=10)
+            self.proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self.proc.pid, signal.SIGKILL)
@@ -149,12 +163,17 @@ class ManagedProcess(contextlib.AbstractContextManager):
         return self.proc.returncode
 
 
-def wait_for(description: str, predicate: Callable[[], bool], *, timeout: float) -> None:
+def wait_for(description: str, predicate: Callable[[], bool], *,
+             timeout: float, initial_period: float = 0.02) -> None:
     deadline = time.monotonic() + timeout
+    period = initial_period
     while not predicate():
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise TimeoutError(f"timed out waiting for {description}")
-        time.sleep(0.1)
+        fraction = random.random()
+        time.sleep(min(fraction * period, remaining))
+        period *= 2 ** fraction
 
 
 def run(scenario: Scenario, submit_venv: pathlib.Path, worker_venv: pathlib.Path, run_dir: pathlib.Path) -> None:
@@ -162,12 +181,12 @@ def run(scenario: Scenario, submit_venv: pathlib.Path, worker_venv: pathlib.Path
 
     driver_argv = [str(submit_venv / "bin" / "python"), "-m", f"{__package__}.{scenario.name}.driver", str(run_dir)]
     with ManagedProcess(driver_argv, venv=submit_venv, cwd=TESTS_DIR, logfile=run_dir / "driver.log") as driver:
-        wait_for("the driver's launch command", lambda: launch_cmd.exists() or driver.exited, timeout=60)
+        wait_for("the driver's launch command", lambda: launch_cmd.exists() or driver.exited, timeout=10)
         assert not driver.exited, f"driver exited with {driver.returncode} before writing a launch command"
 
         pool_argv = ["/bin/bash", "-c", launch_cmd.read_text()]
         with ManagedProcess(pool_argv, venv=worker_venv, cwd=run_dir / "worker", logfile=run_dir / "worker" / "pool.log") as pool:
-            wait_for("the driver to exit", lambda: driver.exited or pool.failed, timeout=120)
+            wait_for("the driver to exit", lambda: driver.exited or pool.failed, timeout=20)
             assert not pool.failed, f"pool exited with {pool.returncode}"
 
         assert driver.returncode == 0, f"driver exited with {driver.returncode}"
@@ -190,6 +209,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     signal.signal(signal.SIGTERM, exit_on_signal)
     signal.signal(signal.SIGHUP, exit_on_signal)
+    signal.signal(signal.SIGQUIT, exit_on_signal)
 
     scenarios = discover_scenarios()
 

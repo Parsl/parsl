@@ -20,8 +20,8 @@ with util.load(pathlib.Path(sys.argv[1]), heartbeat_threshold=10):
     sums = [add(i, i) for i in range(10)]
     failure = fail("intentional crossver failure")
 
-    assert [f.result(timeout=60) for f in sums] == [2 * i for i in range(10)]
+    assert [f.result(timeout=3) for f in sums] == [2 * i for i in range(10)]
 
-    exc = failure.exception(timeout=60)
+    exc = failure.exception(timeout=3)
     assert isinstance(exc, ValueError), repr(exc)
     assert "intentional crossver failure" in str(exc), repr(exc)

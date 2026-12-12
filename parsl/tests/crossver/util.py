@@ -32,7 +32,7 @@ class Combo:
 
 def supported(env: Env, oldest: str) -> bool:
     def release(v: str) -> Tuple[int, ...]:
-        return tuple(int(part) for part in v.split("."))
+        return tuple(map(int, v.split(".")))
 
     return env.parsl == HERE or release(env.parsl) >= release(oldest)
 
