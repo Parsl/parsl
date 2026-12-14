@@ -21,6 +21,7 @@ from parsl.executors.high_throughput import protocol as proto
 from parsl.executors.high_throughput.errors import ManagerLost, VersionMismatch
 from parsl.executors.high_throughput.manager_record import ManagerRecord
 from parsl.executors.high_throughput.manager_selector import ManagerSelector
+from parsl.executors.high_throughput.protocol import legacy
 from parsl.log_utils import set_file_logger
 from parsl.logconfigs.base import LogConfig, oneshot_initialize_logging
 from parsl.monitoring.message_type import MessageType
@@ -387,13 +388,12 @@ class Interchange:
                 mgr_parsl_v = msg.parsl_v
 
                 python_mismatch: bool = ix_minor_py != mgr_minor_py
-                # assuming -dev parsls are local or CI installs (which they usually are), they should have the latest protocols
-                parsl_mismatch: bool = not mgr_parsl_v.endswith("-dev") and mgr_parsl_v < proto.OLDEST_SUPPORTED_PARSL
+                parsl_mismatch: bool = not legacy.compatible_with(mgr_parsl_v)
                 if parsl_mismatch or python_mismatch:
                     vm_exc = VersionMismatch(
                         f"py.v={ix_minor_py} parsl.v={ix_parsl_v}",
                         f"py.v={mgr_minor_py} parsl.v={mgr_parsl_v}",
-                        proto.OLDEST_SUPPORTED_PARSL
+                        legacy.OLDEST_SUPPORTED_PARSL
                     )
                     if parsl_mismatch or (python_mismatch and self._check_python_mismatch):
                         kill_event.set()

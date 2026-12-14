@@ -15,6 +15,7 @@ from parsl.executors.high_throughput import protocol as proto
 from parsl.executors.high_throughput.errors import VersionMismatch
 from parsl.executors.high_throughput.interchange import Interchange
 from parsl.executors.high_throughput.manager_selector import RandomManagerSelector
+from parsl.executors.high_throughput.protocol import legacy
 from parsl.serialize import deserialize
 from parsl.version import VERSION as PARSL_VERSION
 
@@ -144,7 +145,7 @@ def assert_rejected(ix: Interchange, manager_id: bytes, data: bytes) -> None:
 
 
 @pytest.mark.local
-@pytest.mark.parametrize("parsl_v", (proto.OLDEST_SUPPORTED_PARSL, "2099.01.01", "1.3.0-dev", "garbage"))
+@pytest.mark.parametrize("parsl_v", (legacy.OLDEST_SUPPORTED_PARSL, "2099.01.01", "1.3.0-dev", "garbage"))
 def test_cross_parsl_manager_registration(ix, manager_id, parsl_v):
     send_from_manager(ix, manager_id, registration_msg(ix, parsl_v=parsl_v))
     assert manager_id in ix._ready_managers

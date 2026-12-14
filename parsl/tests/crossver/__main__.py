@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple, cast
 
-from parsl.executors.high_throughput.protocol import OLDEST_SUPPORTED_PARSL
+from parsl.executors.high_throughput.protocol.legacy import OLDEST_SUPPORTED_PARSL
 
 from .util import HERE, Combo, Env
 
@@ -33,7 +33,7 @@ def latest_release() -> str:
         return subprocess.run(argv, cwd=REPO_ROOT, check=True, capture_output=True, text=True).stdout.strip()
     except subprocess.CalledProcessError as e:
         sys.exit(
-            "Unable to find latest Parsl release from ${REPO_ROOT}/.git"
+            f"Unable to find latest Parsl release from {REPO_ROOT}/.git"
             f"\n\tTried: {shlex.join(argv)}"
             f"\n\tError: {e.stderr.strip()}"
         )
