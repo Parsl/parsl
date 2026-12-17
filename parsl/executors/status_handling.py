@@ -147,10 +147,7 @@ class BlockProviderExecutor(ParslExecutor):
         # Set bad state to prevent new tasks from being submitted
         self._executor_bad_state.set()
         # We set all current tasks to this exception to make sure that
-        # this is raised in the main context. A future that is already done
-        # (for example, a task that completed concurrently with this call)
-        # raises InvalidStateError from set_exception; that must not stop
-        # the remaining tasks in this loop from being marked failed too.
+        # this is raised in the main context.
         for task in self._tasks:
             try:
                 self._tasks[task].set_exception(BadStateException(self, self._executor_exception))
