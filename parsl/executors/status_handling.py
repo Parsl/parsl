@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 from abc import abstractmethod, abstractproperty
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from functools import cached_property
 from itertools import compress
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
@@ -149,7 +149,10 @@ class BlockProviderExecutor(ParslExecutor):
         # We set all current tasks to this exception to make sure that
         # this is raised in the main context.
         for task in self._tasks:
-            self._tasks[task].set_exception(BadStateException(self, self._executor_exception))
+            try:
+                self._tasks[task].set_exception(BadStateException(self, self._executor_exception))
+            except InvalidStateError:
+                logger.debug("Task %s future was already done while setting bad state", task)
 
     @property
     def bad_state_is_set(self):
