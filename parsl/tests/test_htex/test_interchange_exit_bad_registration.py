@@ -141,7 +141,8 @@ def test_accept_version_mismatch_at_registration(tmpd_cwd, try_assert, worker_ve
     version mismatches.
 
     Uses _check_python_mismatch flag to indicate that Python version mismatches
-    should be ignored.
+    should be ignored, and that Parsl versions should be checked against the
+    HTEX protocol's supported range rather than matched exactly.
     """
 
     outgoing_q = zmq_pipes.TasksOutgoing(

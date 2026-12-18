@@ -105,8 +105,8 @@ class Interchange:
 
         _check_python_mismatch : bool
             If True, the interchange and worker managers must run the same version of
-            Python. Running different versions can cause inter-process communication
-            errors, so proceed with caution.
+            Python and Parsl. Running different versions can cause inter-process
+            communication errors, so proceed with caution.
             Default: True
         """
         self.cert_dir = cert_dir
@@ -388,14 +388,20 @@ class Interchange:
                 mgr_parsl_v = msg.parsl_v
 
                 python_mismatch: bool = ix_minor_py != mgr_minor_py
-                parsl_mismatch: bool = not legacy.compatible_with(mgr_parsl_v)
+                parsl_mismatch: bool = ix_parsl_v != mgr_parsl_v
                 if parsl_mismatch or python_mismatch:
+                    if self._check_python_mismatch:
+                        accepted_parsl = f"=={ix_parsl_v}"
+                        reject = python_mismatch or parsl_mismatch
+                    else:
+                        accepted_parsl = f">={legacy.OLDEST_SUPPORTED_PARSL}"
+                        reject = not legacy.compatible_with(mgr_parsl_v)
                     vm_exc = VersionMismatch(
                         f"py.v={ix_minor_py} parsl.v={ix_parsl_v}",
                         f"py.v={mgr_minor_py} parsl.v={mgr_parsl_v}",
-                        legacy.OLDEST_SUPPORTED_PARSL
+                        accepted_parsl
                     )
-                    if parsl_mismatch or (python_mismatch and self._check_python_mismatch):
+                    if reject:
                         kill_event.set()
                         result_package = proto.InterchangeFailure(exception=serialize_object(vm_exc))
                         self.results_outgoing.send(result_package.encode())
@@ -406,7 +412,7 @@ class Interchange:
                             f'\n  Manager:     {vm_exc.manager_version}'
                         )
                         return
-                    else:
+                    elif python_mismatch:
                         logger.warning(f"{vm_exc}; tasks may fail to deserialize.")
 
                 new_rec = ManagerRecord(

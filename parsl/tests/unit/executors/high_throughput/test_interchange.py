@@ -147,12 +147,14 @@ def assert_rejected(ix: Interchange, manager_id: bytes, data: bytes) -> None:
 @pytest.mark.local
 @pytest.mark.parametrize("parsl_v", (legacy.OLDEST_SUPPORTED_PARSL, "2099.01.01", "1.3.0-dev", "garbage"))
 def test_cross_parsl_manager_registration(ix, manager_id, parsl_v):
+    ix._check_python_mismatch = False
     send_from_manager(ix, manager_id, registration_msg(ix, parsl_v=parsl_v))
     assert manager_id in ix._ready_managers
 
 
 @pytest.mark.local
 def test_manager_below_floor_rejected_despite_missing_fields(ix, manager_id):
+    ix._check_python_mismatch = False
     raw = {'type': 'registration', 'parsl_v': "2016.01.01", 'python_v': ix.current_platform['python_v']}
     assert_rejected(ix, manager_id, pickle.dumps(raw))
 
@@ -160,6 +162,14 @@ def test_manager_below_floor_rejected_despite_missing_fields(ix, manager_id):
 @pytest.mark.local
 @pytest.mark.parametrize("parsl_v", ("2016.01.01", "2026.10.04", "2026.10.01+desc", "1.2.0"))
 def test_manager_below_floor_rejected(ix, manager_id, parsl_v):
+    ix._check_python_mismatch = False
+    assert_rejected(ix, manager_id, registration_msg(ix, parsl_v=parsl_v).encode())
+
+
+@pytest.mark.local
+@pytest.mark.parametrize("parsl_v", (legacy.OLDEST_SUPPORTED_PARSL, "2099.01.01", "1.4.0-dev"))
+def test_parsl_mismatch_rejected_when_check_enabled(ix, manager_id, parsl_v):
+    assert parsl_v != PARSL_VERSION
     assert_rejected(ix, manager_id, registration_msg(ix, parsl_v=parsl_v).encode())
 
 

@@ -345,7 +345,7 @@ class HighThroughputExecutor(BlockProviderExecutor, RepresentationMixin, UsageIn
         self.encrypted = encrypted
         self.cert_dir = None
 
-        # This flag will enable/disable internal Python mismatch checks
+        # This flag disables Python mismatch checks and loosens Parsl checks
         # between the interchange and worker managers, for workflows that
         # support version differences across that boundary (ie, Globus
         # Compute). Those workflows must still take care that the code

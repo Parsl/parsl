@@ -20,15 +20,15 @@ class ManagerLost(Exception):
 
 class VersionMismatch(Exception):
     """Manager and Interchange versions do not match"""
-    def __init__(self, interchange_version: str, manager_version: str, ix_oldest_parsl: str):
+    def __init__(self, interchange_version: str, manager_version: str, acceptable_parsl: str):
         self.interchange_version = interchange_version
         self.manager_version = manager_version
-        self.ix_oldest_parsl = ix_oldest_parsl
+        self.acceptable_parsl = acceptable_parsl
 
     def __str__(self) -> str:
         return (
             f"Manager on {self.manager_version} does not work with this interchange"
-            f" (runs {self.interchange_version}, accepts Parsl>={self.ix_oldest_parsl})"
+            f" (runs {self.interchange_version}, accepts Parsl{self.acceptable_parsl})"
         )
 
 
