@@ -1,3 +1,4 @@
+import logging
 import pickle
 from typing import Any, Dict, TypeVar, cast
 
@@ -5,11 +6,27 @@ import msgspec
 
 from parsl.executors.high_throughput.protocol import messages as M
 from parsl.executors.high_throughput.protocol.errors import ProtocolError
+from parsl.version import VERSION
+
+OLDEST_SUPPORTED_PARSL = "2026.10.05"
 
 HEARTBEAT_CODE = (2 ** 32) - 1
 SHUTDOWN_CODE = (2 ** 32) - 2
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
+
+
+def compatible_with(other_parsl: str) -> bool:
+    if other_parsl.endswith("-dev"):
+        logger.warning(
+            f"Other Parsl is running a source install ({other_parsl}), so no guarantees"
+            f" can be made about legacy protocol compatibility with this Parsl ({VERSION})."
+            " This Parsl will assume they work together; proceed at your own risk."
+        )
+        return True
+    return other_parsl >= OLDEST_SUPPORTED_PARSL
 
 
 def encode(message: M.Message) -> bytes:

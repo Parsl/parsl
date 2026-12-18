@@ -21,6 +21,7 @@ from parsl.executors.high_throughput import protocol as proto
 from parsl.executors.high_throughput.errors import ManagerLost, VersionMismatch
 from parsl.executors.high_throughput.manager_record import ManagerRecord
 from parsl.executors.high_throughput.manager_selector import ManagerSelector
+from parsl.executors.high_throughput.protocol import legacy
 from parsl.log_utils import set_file_logger
 from parsl.logconfigs.base import LogConfig, oneshot_initialize_logging
 from parsl.monitoring.message_type import MessageType
@@ -388,21 +389,31 @@ class Interchange:
 
                 python_mismatch: bool = ix_minor_py != mgr_minor_py
                 parsl_mismatch: bool = ix_parsl_v != mgr_parsl_v
-                if self._check_python_mismatch and (parsl_mismatch or python_mismatch):
-                    kill_event.set()
+                if parsl_mismatch or python_mismatch:
+                    if self._check_python_mismatch:
+                        accepted_parsl = f"=={ix_parsl_v}"
+                        reject = python_mismatch or parsl_mismatch
+                    else:
+                        accepted_parsl = f">={legacy.OLDEST_SUPPORTED_PARSL}"
+                        reject = not legacy.compatible_with(mgr_parsl_v)
                     vm_exc = VersionMismatch(
                         f"py.v={ix_minor_py} parsl.v={ix_parsl_v}",
                         f"py.v={mgr_minor_py} parsl.v={mgr_parsl_v}",
+                        accepted_parsl
                     )
-                    result_package = proto.InterchangeFailure(exception=serialize_object(vm_exc))
-                    self.results_outgoing.send(result_package.encode())
-                    logger.error(
-                        'Manager has incompatible version info with the interchange;'
-                        ' sending failure reports and shutting down:'
-                        f'\n  Interchange: {vm_exc.interchange_version}'
-                        f'\n  Manager:     {vm_exc.manager_version}'
-                    )
-                    return
+                    if reject:
+                        kill_event.set()
+                        result_package = proto.InterchangeFailure(exception=serialize_object(vm_exc))
+                        self.results_outgoing.send(result_package.encode())
+                        logger.error(
+                            'Manager has incompatible version info with the interchange;'
+                            ' sending failure reports and shutting down:'
+                            f'\n  Interchange: {vm_exc.interchange_version}'
+                            f'\n  Manager:     {vm_exc.manager_version}'
+                        )
+                        return
+                    elif python_mismatch:
+                        logger.warning(f"{vm_exc}; tasks may fail to deserialize.")
 
                 new_rec = ManagerRecord(
                     block_id=msg.block_id,
