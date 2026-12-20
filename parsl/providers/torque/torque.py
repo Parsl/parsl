@@ -114,6 +114,11 @@ class TorqueProvider(ClusterProvider, RepresentationMixin):
         jobs_missing = list(self.resources.keys())
 
         retcode, stdout, stderr = self.execute_wait("qstat {0}".format(job_id_list))
+        # 35 and 153 mean a job has finished or is no longer known, which is handled below
+        if retcode not in (0, 35, 153):
+            logger.warning("qstat failed with retcode:%s STDERR:%s", retcode, stderr.strip())
+            return
+
         for line in stdout.split('\n'):
             parts = line.split()
             if not parts or parts[0].upper().startswith('JOB') or parts[0].startswith('---'):
