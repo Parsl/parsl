@@ -17,7 +17,10 @@ translate_table = {
     'r': JobState.RUNNING,
     's': JobState.FAILED,  # obsuspended
     'ts': JobState.FAILED,
-    't': JobState.FAILED,  # Suspended by alarm
+    't': JobState.RUNNING,  # Transferring to the execution host
+    'rr': JobState.RUNNING,  # Restarted
+    'rt': JobState.RUNNING,
+    'rq': JobState.PENDING,
     'eqw': JobState.FAILED,  # Error states
     'ehqw': JobState.FAILED,  # ..
     'ehrqw': JobState.FAILED,  # ..
@@ -181,7 +184,8 @@ class GridEngineProvider(ClusterProvider, RepresentationMixin):
             if parts and parts[0].lower().lower() != 'job-id' \
                     and not parts[0].startswith('----'):
                 job_id = parts[0]
-                state = translate_table.get(parts[4].lower(), JobState.UNKNOWN)
+                # 'T' (suspended by a queue threshold) differs from 't' only in case
+                state = JobState.HELD if parts[4] == 'T' else translate_table.get(parts[4].lower(), JobState.UNKNOWN)
                 if job_id in self.resources:
                     self.resources[job_id]['status'] = JobStatus(state)
                     jobs_missing.remove(job_id)

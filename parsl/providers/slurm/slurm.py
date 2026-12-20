@@ -33,7 +33,10 @@ sacct_translate_table = {
     'OUT_OF_MEMORY': JobState.FAILED,
     'SUSPENDED': JobState.HELD,
     'PREEMPTED': JobState.TIMEOUT,
-    'REQUEUED': JobState.PENDING
+    'REQUEUED': JobState.PENDING,
+    'COMPLETING': JobState.RUNNING,
+    'CONFIGURING': JobState.PENDING,
+    'RESIZING': JobState.RUNNING
 }
 
 squeue_translate_table = {
@@ -47,7 +50,12 @@ squeue_translate_table = {
     'TO': JobState.TIMEOUT,  # (timeout),
     'NF': JobState.FAILED,  # (node failure),
     'RV': JobState.FAILED,  # (revoked) and
-    'SE': JobState.FAILED   # (special exit state)
+    'SE': JobState.FAILED,  # (special exit state)
+    'OOM': JobState.FAILED,  # (out of memory)
+    'BF': JobState.FAILED,  # (boot failure)
+    'DL': JobState.TIMEOUT,  # (deadline)
+    'PR': JobState.TIMEOUT,  # (preempted)
+    'S': JobState.HELD  # (suspended)
 }
 
 
@@ -313,7 +321,7 @@ class SlurmProvider(ClusterProvider, RepresentationMixin):
             scheduler_options += '#SBATCH --mem={}g\n'.format(self.mem_per_node)
             worker_init += 'export PARSL_MEMORY_GB={}\n'.format(self.mem_per_node)
         if self.cores_per_node is not None:
-            cpus_per_task = math.floor(self.cores_per_node / tasks_per_node)
+            cpus_per_task = max(1, math.floor(self.cores_per_node / tasks_per_node))
             scheduler_options += '#SBATCH --cpus-per-task={}'.format(cpus_per_task)
             worker_init += 'export PARSL_CORES={}\n'.format(cpus_per_task)
 
