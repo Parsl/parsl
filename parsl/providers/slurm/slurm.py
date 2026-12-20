@@ -263,7 +263,7 @@ class SlurmProvider(ClusterProvider, RepresentationMixin):
                 logger.warning("sacct/squeue failed with non-zero exit code {}".format(retcode))
                 return
 
-        jobs_missing = set(self.resources.keys())
+        jobs_missing = set(active_jobs)
         for line in stdout.split('\n'):
             if not line:
                 # Blank line
