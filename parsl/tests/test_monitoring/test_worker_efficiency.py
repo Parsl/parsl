@@ -5,7 +5,9 @@ import pytest
 def test_worker_capacity_counts_managers_not_reports(monkeypatch) -> None:
     import pandas as pd
 
-    from parsl.monitoring.visualization.plots.default import workflow_resource_plots as plots
+    from parsl.monitoring.visualization.plots.default import (
+        workflow_resource_plots as plots,
+    )
 
     def stamp(seconds):
         return pd.Timestamp("2020-01-01") + pd.Timedelta(seconds=seconds)
