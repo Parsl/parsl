@@ -117,7 +117,17 @@ def worker_efficiency(task, node):
         # worker_plot will be used to make a histogram of worker usage, one bucket per
         # second
         worker_plot = [0] * (end - start + 1)
-        total_workers = node['worker_count'].sum()
+        # Each manager reports its current capacity repeatedly. Count only changes
+        # in that capacity (including shutdown), not the number of reports.
+        capacity_changes = [0] * len(worker_plot)
+        managers = {}
+        for row in node.sort_values("epoch_time", kind="stable").itertuples():
+            bucket = int(row.epoch_time) - start
+            if bucket >= len(capacity_changes):
+                break
+            capacity = row.worker_count if row.active else 0
+            capacity_changes[bucket] += capacity - managers.get(row.uid, 0)
+            managers[row.uid] = capacity
 
         for i, row in task.iterrows():
             if math.isnan(row['epoch_time_running']):
@@ -162,8 +172,8 @@ def worker_efficiency(task, node):
                              name='Total busy workers',
                              ),
                   go.Scatter(x=list(range(0, end - start + 1)),
-                             y=[total_workers] * (end - start + 1),
-                             name='Total of workers in whole run',
+                             y=np.cumsum(capacity_changes),
+                             name='Active worker capacity',
                              )
                   ],
             layout=go.Layout(xaxis=dict(autorange=True,
