@@ -17,10 +17,6 @@ from parsl.version import VERSION as PARSL_VERSION
 
 logger = logging.getLogger(__name__)
 
-from typing import Callable
-
-from typing_extensions import ParamSpec
-
 # protocol version byte: when (for example) compression parameters are changed
 # that cannot be inferred from the compressed message itself, this version
 # ID needs to imply those parameters.
@@ -28,23 +24,9 @@ from typing_extensions import ParamSpec
 # Earlier protocol versions: b'{' - the original pure-JSON protocol pre-March 2024
 PROTOCOL_VERSION = b'1'
 
-P = ParamSpec("P")
 
-
-def async_process(fn: Callable[P, None]) -> Callable[P, None]:
-    """ Decorator function to launch a function as a separate process """
-
-    def run(*args, **kwargs):
-        proc = SpawnProcess(target=fn, args=args, kwargs=kwargs, name="Usage-Tracking")
-        proc.start()
-        return proc
-
-    return run
-
-
-@async_process
 def udp_messenger(domain_name: str, UDP_PORT: int, sock_timeout: int, message: bytes) -> None:
-    """Send UDP messages to usage tracker asynchronously
+    """Send UDP messages to usage tracker, run in a separate process
 
     This multiprocessing based messenger was written to overcome the limitations
     of signalling/terminating a thread that is blocked on a system call.
@@ -206,7 +188,10 @@ class UsageTracker:
     def send_UDP_message(self, message: bytes) -> None:
         """Send UDP message."""
         try:
-            proc = udp_messenger(self.domain_name, self.UDP_PORT, self.sock_timeout, message)
+            proc = SpawnProcess(target=udp_messenger,
+                                args=(self.domain_name, self.UDP_PORT, self.sock_timeout, message),
+                                name="Usage-Tracking")
+            proc.start()
             self.procs.append(proc)
         except Exception as e:
             logger.debug("Usage tracking failed: {}".format(e))
