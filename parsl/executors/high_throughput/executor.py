@@ -297,10 +297,12 @@ class HighThroughputExecutor(BlockProviderExecutor, RepresentationMixin, UsageIn
         else:
             self.all_addresses = get_all_addresses()
 
-        self.max_workers_per_node = max_workers_per_node or float("inf")
+        self.max_workers_per_node: Union[int, float] = (
+            float("inf") if max_workers_per_node is None else max_workers_per_node
+        )
 
-        mem_slots = self.max_workers_per_node
-        cpu_slots = self.max_workers_per_node
+        mem_slots: Union[int, float] = float("inf")
+        cpu_slots: Union[int, float] = float("inf")
         assert self.provider is not None, "htex always has a provider"
         if hasattr(self.provider, 'mem_per_node') and \
                 self.provider.mem_per_node is not None and \
@@ -323,6 +325,22 @@ class HighThroughputExecutor(BlockProviderExecutor, RepresentationMixin, UsageIn
             self._workers_per_node = min(self._workers_per_node, len(available_accelerators))
         if self._workers_per_node == float('inf'):
             self._workers_per_node = 1  # our best guess-- we do not have any provider hints
+        if self._workers_per_node < 1:
+            causes = []
+            if self.max_workers_per_node < 1:
+                causes.append(f"max_workers_per_node={self.max_workers_per_node}")
+            if cpu_slots < 1:
+                causes.append(
+                    f"provider.cores_per_node={self.provider.cores_per_node} with cores_per_worker={cores_per_worker}"
+                )
+            if mem_slots < 1:
+                causes.append(
+                    f"provider.mem_per_node={self.provider.mem_per_node} with mem_per_worker={mem_per_worker}"
+                )
+            raise ValueError(
+                f"{type(self).__name__} computed {self._workers_per_node} workers per node, "
+                f"which must be at least 1 ({'; '.join(causes)})"
+            )
 
         self._task_counter = 0
 
